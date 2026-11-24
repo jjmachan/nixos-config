@@ -40,6 +40,7 @@ in
       # hermes pin Penny uses predates GPT-6.2, so Iris runs the newer one.
       model = "openai-codex/gpt-6.2-astra";
       hermesInput = "hermes-agent-next";
+      whatsappBridge = true;
       # No env-var equivalents: an empty WHATSAPP_REPLY_PREFIX is ignored, so
       # the "☤ Hermes Agent" header on every reply can only be dropped here.
       # Unlisted DMs get silence rather than a pairing code.

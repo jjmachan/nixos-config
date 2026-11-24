@@ -32,6 +32,10 @@
   # written along with the canonical config: on first boot, or when `model`
   # changes. Edits for an already-seeded agent need `hermes config set`.
   extraConfigYaml ? "",
+  # Ship hermes' WhatsApp (Baileys) bridge. The nix package leaves out
+  # scripts/whatsapp-bridge, so the seeder copies it from the hermes source
+  # into HERMES_HOME, where hermes looks next and runs npm install itself.
+  whatsappBridge ? false,
 }:
 
 let
@@ -214,6 +218,15 @@ in
           if [ ! -e "$soul" ]; then
             install -o hermes -g hermes -m 0640 ${soulFile} "$soul"
           fi
+        ''
+        + lib.optionalString whatsappBridge ''
+          # WhatsApp bridge: refresh the source on EVERY boot so it tracks the
+          # hermes pin (a stale bridge fails hermes' token proof). cp over the
+          # top keeps node_modules, hermes' own npm install of its deps.
+          wa=/persist/hermes/.hermes/scripts/whatsapp-bridge
+          install -d -o hermes -g hermes -m 0755 /persist/hermes/.hermes/scripts "$wa"
+          cp -rT --no-preserve=mode,ownership ${inputs.${hermesInput}}/scripts/whatsapp-bridge "$wa"
+          chown -R hermes:hermes "$wa"
         ''
         + ''
 
