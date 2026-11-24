@@ -41,13 +41,19 @@ in
       model = "openai-codex/gpt-6.2-astra";
       hermesInput = "hermes-agent-next";
       whatsappBridge = true;
+      # Her conventions: one folder per chat with a PLAYBOOK.md she writes
+      # and maintains from her own read of that chat.
+      workspaceFiles."AGENTS.md" = ./iris/AGENTS.md;
       # No env-var equivalents: an empty WHATSAPP_REPLY_PREFIX is ignored, so
       # the "☤ Hermes Agent" header on every reply can only be dropped here.
       # Unlisted DMs get silence rather than a pairing code.
+      # One shared session per group, not one per person: she is the
+      # family's assistant, so Amma's follow-up builds on Appa's question.
       extraConfigYaml = ''
         whatsapp:
           reply_prefix: ""
           unauthorized_dm_behavior: ignore
+        group_sessions_per_user: false
       '';
     })
 

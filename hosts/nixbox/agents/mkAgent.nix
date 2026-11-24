@@ -36,6 +36,10 @@
   # scripts/whatsapp-bridge, so the seeder copies it from the hermes source
   # into HERMES_HOME, where hermes looks next and runs npm install itself.
   whatsappBridge ? false,
+  # Files seeded ONCE into the agent's working directory (where hermes loads
+  # AGENTS.md from), as { "relative/path" = ./file; }. Like SOUL.md: never
+  # clobbered, the agent owns them afterwards.
+  workspaceFiles ? { },
 }:
 
 let
@@ -219,6 +223,14 @@ in
             install -o hermes -g hermes -m 0640 ${soulFile} "$soul"
           fi
         ''
+        + lib.concatStrings (lib.mapAttrsToList (rel: src: ''
+          # Workspace file ${rel}: seed ONCE, then it is the agent's.
+          f=/persist/hermes/workspace/${rel}
+          if [ ! -e "$f" ]; then
+            install -d -o hermes -g hermes -m 2770 "$(dirname "$f")"
+            install -o hermes -g hermes -m 0640 ${src} "$f"
+          fi
+        '') workspaceFiles)
         + lib.optionalString whatsappBridge ''
           # WhatsApp bridge: refresh the source on EVERY boot so it tracks the
           # hermes pin (a stale bridge fails hermes' token proof). cp over the
