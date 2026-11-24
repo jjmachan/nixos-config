@@ -18,7 +18,7 @@
       url = "github:herdrdev/herdr";
       inputs.nixpkgs.follows = "nixpkgs";
     };
-    # MicroVM host for the agents (Penny).
+    # MicroVM host for the agents (Penny, Iris).
     microvm = {
       url = "github:astro/microvm.nix";
       inputs.nixpkgs.follows = "nixpkgs";

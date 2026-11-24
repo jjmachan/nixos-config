@@ -24,6 +24,11 @@
   extraPackages ? (pkgs: [ ]), # appended to the base [ git ripgrep curl jq ]
   soulFile ? null,             # checked-in soul.md, seeded ONCE to SOUL.md
   model ? "openai-codex/gpt-5.6-sol",
+  # Extra top-level YAML appended to the canonical config.yaml (e.g. a
+  # `whatsapp:` block). Settings with no env-var equivalent go here. Only
+  # written along with the canonical config: on first boot, or when `model`
+  # changes. Edits for an already-seeded agent need `hermes config set`.
+  extraConfigYaml ? "",
 }:
 
 let
@@ -221,6 +226,9 @@ in
             backend: local
           compression:
             threshold: 0.85
+        ''
+        + extraConfigYaml
+        + ''
           YAML
             chown hermes:hermes "$cfg"
             chmod 0640 "$cfg"
