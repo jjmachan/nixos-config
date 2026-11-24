@@ -24,6 +24,9 @@
   extraPackages ? (pkgs: [ ]), # appended to the base [ git ripgrep curl jq ]
   soulFile ? null,             # checked-in soul.md, seeded ONCE to SOUL.md
   model ? "openai-codex/gpt-5.6-sol",
+  # Which flake input supplies hermes (module + package). Lets one agent run
+  # a newer hermes than the others; see hermes-agent-next in flake.nix.
+  hermesInput ? "hermes-agent",
   # Extra top-level YAML appended to the canonical config.yaml (e.g. a
   # `whatsapp:` block). Settings with no env-var equivalent go here. Only
   # written along with the canonical config: on first boot, or when `model`
@@ -62,7 +65,7 @@ in
   microvm.vms.${vmName} = {
     specialArgs = { inherit inputs; };
     config = { config, pkgs, lib, inputs, ... }: {
-      imports = [ inputs.hermes-agent.nixosModules.default ];
+      imports = [ inputs.${hermesInput}.nixosModules.default ];
 
       networking.hostName = vmName;
 
@@ -149,7 +152,7 @@ in
         environmentFiles = [ "/secrets/${name}.env" ];
         # Slim build: messaging (Slack + Telegram) instead of the full package
         # (which pulls voice/tts/matrix/etc). Trims build time & surface.
-        package = inputs.hermes-agent.packages.x86_64-linux.minimal;
+        package = inputs.${hermesInput}.packages.x86_64-linux.minimal;
         inherit extraDependencyGroups;
         settings = {
           # GPT-5.6 Sol via the openai-codex provider, authed with the ChatGPT

@@ -36,6 +36,10 @@ in
       subnetOctet = 103;
       mac = "02:00:00:00:00:04";
       soulFile = ./iris/soul.md;
+      # GPT-6.2 Astra (account-gated; same ChatGPT Pro login as Penny). The
+      # hermes pin Penny uses predates GPT-6.2, so Iris runs the newer one.
+      model = "openai-codex/gpt-6.2-astra";
+      hermesInput = "hermes-agent-next";
       # No env-var equivalents: an empty WHATSAPP_REPLY_PREFIX is ignored, so
       # the "☤ Hermes Agent" header on every reply can only be dropped here.
       # Unlisted DMs get silence rather than a pairing code.
