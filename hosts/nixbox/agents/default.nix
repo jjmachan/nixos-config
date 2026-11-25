@@ -49,11 +49,25 @@ in
       # Unlisted DMs get silence rather than a pairing code.
       # One shared session per group, not one per person: she is the
       # family's assistant, so Amma's follow-up builds on Appa's question.
+      # display: in a group only her answers should land, not "📚 Reading
+      # skill…" notes or busy acks; and a message that arrives while she is
+      # still answering waits its turn instead of cutting the answer off
+      # (interrupt left "Your request was not processed" in the chat).
+      # Only seeded with the canonical config: an existing install needs the
+      # same block added to its live config.yaml by hand.
       extraConfigYaml = ''
         whatsapp:
           reply_prefix: ""
           unauthorized_dm_behavior: ignore
         group_sessions_per_user: false
+        display:
+          busy_input_mode: queue
+          busy_ack_enabled: false
+          platforms:
+            whatsapp:
+              tool_progress: "off"
+              interim_assistant_messages: false
+              long_running_notifications: false
       '';
     })
 
