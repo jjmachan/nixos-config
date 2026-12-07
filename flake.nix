@@ -18,7 +18,7 @@
       url = "github:herdrdev/herdr";
       inputs.nixpkgs.follows = "nixpkgs";
     };
-    # MicroVM host for the agents (Penny).
+    # MicroVM host for the agents (Penny, Iris).
     microvm = {
       url = "github:astro/microvm.nix";
       inputs.nixpkgs.follows = "nixpkgs";
@@ -26,6 +26,11 @@
     # Hermes-agent provides its own NixOS module + uv2nix package.
     # Keep its own nixpkgs (uv2nix targets nixpkgs-unstable) — do NOT follow ours.
     hermes-agent.url = "github:NousResearch/hermes-agent";
+    # A newer hermes for agents that need it before Penny moves: GPT-6.2
+    # models (Iris) need v0.23.3+, which sends the system prompt as a
+    # developer input item so prompt caching still applies. Pinned to a
+    # release tag; to move it, edit the tag and `just update hermes-agent-next`.
+    hermes-agent-next.url = "github:NousResearch/hermes-agent/v0.23.3";
     # Rex — the nixbox's personal Rex server (docs/rex.md). The preview channel,
     # like the Mac app; flake.lock pins the exact release. A prebuilt binary that
     # nixpkgs only patches against its glibc, so ours does.
@@ -35,7 +40,7 @@
     };
   };
 
-  outputs = inputs@{ self, nixpkgs, claude-code, home-manager, worktrunk, herdr, microvm, hermes-agent, rex }:
+  outputs = inputs@{ self, nixpkgs, claude-code, home-manager, worktrunk, herdr, microvm, hermes-agent, hermes-agent-next, rex }:
   let
     # Overlay to use claude-code from sadjow/claude-code-nix (new releases land
     # when we update the claude-code input; see docs/updating.md)

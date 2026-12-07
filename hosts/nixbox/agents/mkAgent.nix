@@ -24,6 +24,22 @@
   extraPackages ? (pkgs: [ ]), # appended to the base [ git ripgrep curl jq ]
   soulFile ? null,             # checked-in soul.md, seeded ONCE to SOUL.md
   model ? "openai-codex/gpt-5.6-sol",
+  # Which flake input supplies hermes (module + package). Lets one agent run
+  # a newer hermes than the others; see hermes-agent-next in flake.nix.
+  hermesInput ? "hermes-agent",
+  # Extra top-level YAML appended to the canonical config.yaml (e.g. a
+  # `whatsapp:` block). Settings with no env-var equivalent go here. Only
+  # written along with the canonical config: on first boot, or when `model`
+  # changes. Edits for an already-seeded agent need `hermes config set`.
+  extraConfigYaml ? "",
+  # Ship hermes' WhatsApp (Baileys) bridge. The nix package leaves out
+  # scripts/whatsapp-bridge, so the seeder copies it from the hermes source
+  # into HERMES_HOME, where hermes looks next and runs npm install itself.
+  whatsappBridge ? false,
+  # Files seeded ONCE into the agent's working directory (where hermes loads
+  # AGENTS.md from), as { "relative/path" = ./file; }. Like SOUL.md: never
+  # clobbered, the agent owns them afterwards.
+  workspaceFiles ? { },
 }:
 
 let
@@ -57,7 +73,7 @@ in
   microvm.vms.${vmName} = {
     specialArgs = { inherit inputs; };
     config = { config, pkgs, lib, inputs, ... }: {
-      imports = [ inputs.hermes-agent.nixosModules.default ];
+      imports = [ inputs.${hermesInput}.nixosModules.default ];
 
       networking.hostName = vmName;
 
@@ -144,7 +160,7 @@ in
         environmentFiles = [ "/secrets/${name}.env" ];
         # Slim build: messaging (Slack + Telegram) instead of the full package
         # (which pulls voice/tts/matrix/etc). Trims build time & surface.
-        package = inputs.hermes-agent.packages.x86_64-linux.minimal;
+        package = inputs.${hermesInput}.packages.x86_64-linux.minimal;
         inherit extraDependencyGroups;
         settings = {
           # GPT-5.6 Sol via the openai-codex provider, authed with the ChatGPT
@@ -180,14 +196,21 @@ in
           # /sethome persists the home channel as *_HOME_CHANNEL* lines in this
           # same .env, so carry those over across the re-seed or every reboot
           # silently resets the home channel.
+          # Carry each variable once, newest value first (tac), and only when
+          # the secrets file doesn't set it: a pinned value wins, and carrying
+          # a copy of the pin made the .env grow by one line every boot.
           env_file=/persist/hermes/.hermes/.env
-          home_lines=$(grep -hE '^[A-Z_]*HOME_CHANNEL[A-Z_]*=' "$env_file" 2>/dev/null || true)
+          home_lines=$(grep -hE '^[A-Z_]*HOME_CHANNEL[A-Z_]*=' "$env_file" 2>/dev/null | tac || true)
           install -o hermes -g hermes -m 0640 /dev/null "$env_file"
           if [ -f /secrets/${name}.env ]; then
             cat /secrets/${name}.env >> "$env_file"
           fi
           if [ -n "$home_lines" ]; then
-            printf '%s\n' "$home_lines" >> "$env_file"
+            printf '%s\n' "$home_lines" | while IFS= read -r line; do
+              if ! grep -q "^''${line%%=*}=" "$env_file"; then
+                printf '%s\n' "$line" >> "$env_file"
+              fi
+            done
           fi
         ''
         + lib.optionalString (homeChannelVar != null && homeChannelDefault != null && homeChannelDefault != "") ''
@@ -207,6 +230,23 @@ in
             install -o hermes -g hermes -m 0640 ${soulFile} "$soul"
           fi
         ''
+        + lib.concatStrings (lib.mapAttrsToList (rel: src: ''
+          # Workspace file ${rel}: seed ONCE, then it is the agent's.
+          f=/persist/hermes/workspace/${rel}
+          if [ ! -e "$f" ]; then
+            install -d -o hermes -g hermes -m 2770 "$(dirname "$f")"
+            install -o hermes -g hermes -m 0640 ${src} "$f"
+          fi
+        '') workspaceFiles)
+        + lib.optionalString whatsappBridge ''
+          # WhatsApp bridge: refresh the source on EVERY boot so it tracks the
+          # hermes pin (a stale bridge fails hermes' token proof). cp over the
+          # top keeps node_modules, hermes' own npm install of its deps.
+          wa=/persist/hermes/.hermes/scripts/whatsapp-bridge
+          install -d -o hermes -g hermes -m 0755 /persist/hermes/.hermes/scripts "$wa"
+          cp -rT --no-preserve=mode,ownership ${inputs.${hermesInput}}/scripts/whatsapp-bridge "$wa"
+          chown -R hermes:hermes "$wa"
+        ''
         + ''
 
           # config.yaml — the module's activation merge also races the mounts,
@@ -221,6 +261,9 @@ in
             backend: local
           compression:
             threshold: 0.85
+        ''
+        + extraConfigYaml
+        + ''
           YAML
             chown hermes:hermes "$cfg"
             chmod 0640 "$cfg"
