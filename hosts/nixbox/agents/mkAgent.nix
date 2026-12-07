@@ -196,14 +196,21 @@ in
           # /sethome persists the home channel as *_HOME_CHANNEL* lines in this
           # same .env, so carry those over across the re-seed or every reboot
           # silently resets the home channel.
+          # Carry each variable once, newest value first (tac), and only when
+          # the secrets file doesn't set it: a pinned value wins, and carrying
+          # a copy of the pin made the .env grow by one line every boot.
           env_file=/persist/hermes/.hermes/.env
-          home_lines=$(grep -hE '^[A-Z_]*HOME_CHANNEL[A-Z_]*=' "$env_file" 2>/dev/null || true)
+          home_lines=$(grep -hE '^[A-Z_]*HOME_CHANNEL[A-Z_]*=' "$env_file" 2>/dev/null | tac || true)
           install -o hermes -g hermes -m 0640 /dev/null "$env_file"
           if [ -f /secrets/${name}.env ]; then
             cat /secrets/${name}.env >> "$env_file"
           fi
           if [ -n "$home_lines" ]; then
-            printf '%s\n' "$home_lines" >> "$env_file"
+            printf '%s\n' "$home_lines" | while IFS= read -r line; do
+              if ! grep -q "^''${line%%=*}=" "$env_file"; then
+                printf '%s\n' "$line" >> "$env_file"
+              fi
+            done
           fi
         ''
         + lib.optionalString (homeChannelVar != null && homeChannelDefault != null && homeChannelDefault != "") ''
