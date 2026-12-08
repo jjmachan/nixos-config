@@ -39,7 +39,7 @@ One flake for jjmachan's machines: the nixbox (NixOS, x86_64-linux, hostname "ni
 
 ### Reading
 
-jjmachan's reading system (Kobo → nixbox → Obsidian) lives in its own repo, `github:jjmachan/reading` (`~/workspace/personal/reading` on the Mac): the Kobo plugin and look, the NixOS module for this box, the program that builds pages, the glossary and the decision records. Here, `hosts/nixbox/media/reading.nix` switches that module on and holds this machine's paths and the Kobo's device ID. To change how the nixbox side behaves, change it there, push, then `just update reading` and switch here. The Archive and Library (Calibre-Web, the phone's share) are still defined here, in `hosts/nixbox/media/books.nix`.
+jjmachan's reading system (Kobo → nixbox → Obsidian) lives in its own repo, `github:jjmachan/reading` (`~/workspace/personal/reading` on the Mac): the Kobo plugin and look, the NixOS module for this box, the program that builds pages, the glossary and the decision records. Here, `hosts/nixbox/media/reading.nix` switches that module on and holds this machine's paths and the Kobo's device ID. To change how the nixbox side behaves, change it there, push, then `just update reading` and switch here. What stays here besides that file: Syncthing itself (`hosts/nixbox/media/syncthing.nix`), the tunnel that publishes Calibre-Web (`tunnel.nix`), and the secret file on the box.
 
 ### Dotfiles (`dotfiles/`)
 
