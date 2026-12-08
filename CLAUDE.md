@@ -37,6 +37,10 @@ One flake for jjmachan's machines: the nixbox (NixOS, x86_64-linux, hostname "ni
 - `modules/home/desktop/` — GUI-side home config (ghostty: package on Linux, config everywhere; Mac-only links into the checkout for the Herdr app and Rex)
 - `hosts/nixbox/{media,agents}/` — media stack and agent MicroVMs
 
+### Reading
+
+`hosts/nixbox/media/highlights*`, `CONTEXT.md` and `docs/adr/` belong to jjmachan's reading system (Kobo → nixbox → Obsidian). Before changing them, read `~/workspace/personal/reading/AGENTS.md` (on the Mac) for the system's objective and the order to design in.
+
 ### Dotfiles (`dotfiles/`)
 
 - `nvim/` — LazyVim-based Neovim config with Python support, DAP debugging, diffview, git-blame, markview, jupytext, zellij-navigator plugins
