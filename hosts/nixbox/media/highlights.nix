@@ -26,11 +26,18 @@
 
 let
   # --- Sleep sync (docs/adr/0001, CONTEXT.md) -------------------------------
-  # Books go down:    Library --(send-only here)--> the Shelf on the Kobo
+  # Books go down:    Library --> flat folder of links --(send-only here)--> the Shelf
   # Highlights go up: Kobo --(receive-only here)--> highlightsDir --> ingest
   # The Kobo can never change the Library, and this box never writes
   # highlights back to the Kobo.
   libraryDir = "/srv/media/books/calibre-library"; # created by books.nix
+  # What the Kobo actually receives: one folder, one hard link per book.
+  # Calibre keeps every book in Author/Title (id)/, which on the Kobo shows as
+  # 238 author folders with no covers. KOReader's library view (the Swiss Grid
+  # in ~/workspace/personal/kobo-reader) wants the books side by side.
+  # A hard link is a second name for the same file: no extra disk space, and
+  # it must sit on the same filesystem as the Library.
+  flatDir = "/srv/media/books/kobo-library";
   highlightsDir = "/srv/media/books/kobo-highlights"; # KOReader's hashdocsettings
   logDir = "/srv/media/books/kobo-log"; # one line per sync, written on the Kobo
 
@@ -50,13 +57,90 @@ in
     "d ${stateDir}  0775 jjmachan media - -"
     "d ${highlightsDir} 2775 jjmachan media - -"
     "d ${logDir}        2775 jjmachan media - -"
-    # What NOT to send from the Library: Calibre's database and the per-book
-    # cover and metadata files. Only the books themselves reach the Kobo.
-    # ("f+" rewrites the file on every boot/switch; "\n" becomes a newline;
-    # "(?d)" lets Syncthing delete such a file if it is all that keeps a
-    # folder alive on the other side.)
-    "f+ ${libraryDir}/.stignore 0664 jjmachan media - (?d)cover.jpg\\n(?d)metadata.opf\\n/metadata.db*\\n/metadata_db_prefs_backup.json\\n/.calnotes\\n"
+    "d ${flatDir}       2775 jjmachan media - -"
+    # Syncthing's marker for the folder. Without it Syncthing stops the folder
+    # ("folder marker missing") rather than treat an empty or unmounted
+    # directory as "every book was deleted".
+    "d ${flatDir}/.stfolder 2775 jjmachan media - -"
   ];
+
+  # Keep flatDir in step with the Library: a link for every book, none for
+  # books that are gone. Runs as the owner of the Library's files (only the
+  # owner may hard-link a file).
+  systemd.services.kobo-library-links = {
+    description = "Flat folder of hard links to the Library's books, for the Kobo";
+    serviceConfig = {
+      Type = "oneshot";
+      User = "jjmachan";
+      Group = "media";
+      UMask = "0002";
+    };
+    path = [ pkgs.coreutils pkgs.findutils pkgs.gnused ];
+    script = ''
+      set -eu
+      shopt -s nullglob
+      LIB=${libraryDir}
+      OUT=${flatDir}
+
+      mapfile -d "" sources < <(find "$LIB" -mindepth 3 -maxdepth 3 -type f -name '*.epub' -print0 | sort -z)
+      # An empty list means the Library is missing or unreadable, not that
+      # every book was deleted. Removing the links would wipe the Kobo's Shelf.
+      if [ "''${#sources[@]}" -eq 0 ]; then
+        echo "no books found under $LIB, leaving $OUT alone" >&2
+        exit 1
+      fi
+
+      # Two books can share a file name; those get their Calibre id appended.
+      declare -A uses want
+      for src in "''${sources[@]}"; do
+        name=$(basename "$src")
+        uses["$name"]=$(( ''${uses["$name"]:-0} + 1 ))
+      done
+
+      linked=0
+      for src in "''${sources[@]}"; do
+        name=$(basename "$src")
+        if [ "''${uses["$name"]}" -gt 1 ]; then
+          id=$(basename "$(dirname "$src")" | sed -n 's/.*(\([0-9]*\))$/\1/p')
+          name="''${name%.epub} ($id).epub"
+        fi
+        want["$name"]=1
+        # -ef: both names point at the same file. False for a missing link and
+        # for a book whose file Calibre has replaced.
+        if ! [ "$OUT/$name" -ef "$src" ]; then
+          ln -f -- "$src" "$OUT/$name"
+          linked=$((linked + 1))
+        fi
+      done
+
+      removed=0
+      for f in "$OUT"/*.epub; do
+        if [ -z "''${want["$(basename "$f")"]:-}" ]; then
+          rm -f -- "$f"
+          removed=$((removed + 1))
+        fi
+      done
+      echo "books: ''${#sources[@]}, links made: $linked, links removed: $removed"
+    '';
+  };
+
+  # Run when Calibre's database changes (an import or an edit), and on a timer
+  # as a backstop.
+  systemd.paths.kobo-library-links = {
+    wantedBy = [ "multi-user.target" ];
+    pathConfig = {
+      PathChanged = [ "${libraryDir}/metadata.db" "${libraryDir}/metadata.db-wal" ];
+      Unit = "kobo-library-links.service";
+    };
+  };
+  systemd.timers.kobo-library-links = {
+    wantedBy = [ "timers.target" ];
+    timerConfig = {
+      OnBootSec = "3m";
+      OnUnitActiveSec = "10m";
+      Unit = "kobo-library-links.service";
+    };
+  };
 
   # Server side of the device sync. The kobo device and its share MUST be
   # declared here: override* = false only stops the module from deleting
@@ -77,9 +161,9 @@ in
   # Sleep sync folders. The folder IDs (the attribute names) must match the
   # ones the Kobo's plugin uses, in sleepsync_config.lua.
   services.syncthing.settings.folders."kobo-library" = {
-    path = libraryDir;
+    path = flatDir;
     label = "Kobo Library";
-    type = "sendonly"; # Syncthing never changes a file in the Library
+    type = "sendonly"; # Syncthing never changes or removes a book here
     devices = [ "kobo" ];
   };
   services.syncthing.settings.folders."kobo-highlights" = {
