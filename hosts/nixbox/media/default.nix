@@ -19,7 +19,7 @@
     ./download.nix
     ./seerr.nix
     ./books.nix
-    ./highlights.nix
+    ./reading.nix
     ./tunnel.nix
   ];
 
