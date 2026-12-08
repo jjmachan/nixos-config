@@ -3,7 +3,11 @@
 
 Scans a synced shelf for KOReader sidecar files (<Book>.sdr/metadata.<ext>.lua),
 parses the annotations out of the Lua table, mirrors them into SQLite, and
-renders one Markdown note per book into the output directory.
+renders one Markdown page per book into the output directory.
+
+A page is a workbook: boxes of highlights that this program rebuilds, and a
+space under each chapter for the reader's own words, which it reads back from
+the page and never changes. See "Markdown rendering" below.
 
 Stdlib only. Sidecars are pure `return { ... }` Lua literals, so a small
 recursive-descent parser is enough — no Lua runtime, nothing is executed.
@@ -19,15 +23,20 @@ Idempotency / change handling:
   * a book's highlights are fully replaced on each parse (edits + deletions
     on the device propagate); books whose sidecar disappears keep their rows
     (removing a book from the device shouldn't erase its notes)
+  * one page per title and first author: the same book read from two files
+    (two content hashes, so two rows in `books`) shares a page
   * markdown files are rewritten only when their bytes actually change
-  * output is a pure function of the database — no wall-clock stamps
+  * output is a function of the database, the reader's text in the page, and
+    today's date (a chapter read today is marked "new today")
 """
 
 import argparse
 import hashlib
+import os
 import re
 import sqlite3
 import sys
+from datetime import datetime
 from pathlib import Path
 
 # --------------------------------------------------------------------------
@@ -340,6 +349,30 @@ CREATE TABLE IF NOT EXISTS files(  -- seen-markers for unchanged-sidecar skip
   mtime REAL NOT NULL,
   size  INTEGER NOT NULL
 );
+CREATE TABLE IF NOT EXISTS yours(  -- the reader's own text, per page and chapter
+  page    TEXT NOT NULL,
+  key     TEXT NOT NULL,          -- chapter name, or BOOK_KEY
+  text    TEXT NOT NULL,          -- exactly as it stands in the page
+  changed TEXT NOT NULL,          -- when a change was last seen, local time
+  PRIMARY KEY(page, key)
+);
+CREATE TABLE IF NOT EXISTS yours_history(  -- reader's text that was replaced
+  page     TEXT NOT NULL,
+  key      TEXT NOT NULL,
+  text     TEXT NOT NULL,
+  replaced TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS pages(  -- what this program last wrote
+  name TEXT PRIMARY KEY,
+  sha  TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS page_history(  -- versions of a page it did not write
+  name    TEXT NOT NULL,
+  sha     TEXT NOT NULL,
+  content TEXT NOT NULL,
+  seen    TEXT NOT NULL,
+  PRIMARY KEY(name, sha)
+);
 """
 
 
@@ -381,8 +414,51 @@ def ingest_sidecar(con, lua_path, shelf):
 
 
 # --------------------------------------------------------------------------
-# Markdown rendering
+# Markdown rendering: the workbook page
 # --------------------------------------------------------------------------
+#
+# A page holds two kinds of content.
+#
+#   * Boxes (Obsidian callouts) and headings come from the Kobo. They are
+#     rebuilt on every run.
+#   * The lines between "%% yours: <chapter> %%" and the next "%% end %%",
+#     right under each chapter heading, belong to the reader. They are read
+#     back from the file before every rebuild and written out again exactly
+#     as found. This program never edits them; it only puts a prompt there
+#     when it first makes the space. The space has no label: the prompt, and
+#     then the reader's own plain text among the boxes, shows what it is.
+#
+# The reader's text is also kept in the database (`yours`), so a deleted or
+# damaged page gets it back, and every version of a page this program did not
+# write is kept in `page_history`. A page the reader changed in the last few
+# minutes is left alone until it is quiet (QUIET_SECONDS).
+
+# A note that is only ".h1", ".h2" or ".h3": a Readwise habit for marking where
+# a quote sat in the book. The chapter heading says that now, so the note is
+# kept in the database and left off the page.
+_HEADING_NOTE = re.compile(r"\s*\.h[1-6]\s*$", re.IGNORECASE)
+
+PROMPT_CHAPTER = ("*Write what this chapter said, from memory. "
+                  "Then open the highlights and compare.*")
+PROMPT_BOOK = ("*When you finish: what is the book about, is it true, "
+               "and what will you do with it?*")
+BOOK_KEY = "(the book as a whole)"
+
+_YOURS_START = re.compile(r"^%% yours: (.+?) %%\s*$")
+_YOURS_END = re.compile(r"^%% end %%\s*$")
+# Where a reader's space ends when its "%% end %%" line has been deleted.
+_FALLBACK_END = re.compile(r"^(> \[!quote\][-+] \d+ highlights?\b|## )")
+
+# What a highlight's colour on the Kobo means. Any other colour is a plain
+# highlight.
+KINDS = {"orange": "question", "green": "act"}
+KIND_CALLOUT = {"question": "> > [!question] Question",
+                "act": "> > [!success] Act on it"}
+HISTORY_KEPT = 200  # versions of one page kept in page_history
+# A page that someone else changed this recently is being worked on. Rebuilding
+# it now would race the reader's own saves: Obsidian on their device and this
+# program would each keep replacing the other's version. Wait until it is quiet.
+QUIET_SECONDS = 300
 
 
 def _yaml_str(s):
@@ -395,78 +471,308 @@ def _sanitize_filename(name):
     return name[:120] or "Untitled"
 
 
-def render_book(book, highlights):
-    title, authors = book["title"], book["authors"]
-    author_list = [a.strip() for a in re.split(r"[\n;]", authors) if a.strip()]
+def _chapter_key(chapter):
+    """The name a chapter's space is filed under."""
+    return re.sub(r"\s+", " ", chapter.replace("%", "")).strip() or "Highlights"
+
+
+def _count(n, word):
+    return f"{n} {word}" if n == 1 else f"{n} {word}s"
+
+
+def _nice_date(stamp):
+    """'2026-12-07 19:03:53' -> '7 Dec 2026'."""
+    try:
+        d = datetime.strptime(stamp[:10], "%Y-%m-%d")
+    except ValueError:
+        return stamp[:10]
+    return f"{d.day} {d.strftime('%b %Y')}"
+
+
+def _md(line):
+    """One line of book text, made safe to sit inside a Markdown quote."""
+    line = line.replace("%%", "% %").replace("<", "\\<")
+    if re.match(r"\s*([#>+*-]|\d+[.)])(\s|$)", line):
+        line = "\\" + line.lstrip()
+    return line
+
+
+def _one_line(text):
+    return _md(" ".join(text.split()))
+
+
+def is_written(raw):
+    """True when a reader's space holds more than blank lines or our prompt."""
+    lines = [l.strip() for l in raw.splitlines() if l.strip()]
+    return any(l not in (PROMPT_CHAPTER, PROMPT_BOOK) for l in lines)
+
+
+def parse_yours(text):
+    """The reader's spaces in a page: {chapter key: the exact text inside}."""
+    lines = text.split("\n")
+    starts = [(i, m.group(1).strip()) for i, l in enumerate(lines)
+              for m in [_YOURS_START.match(l)] if m]
+    regions = {}
+    for n, (i, key) in enumerate(starts):
+        limit = starts[n + 1][0] if n + 1 < len(starts) else len(lines)
+        end = next((j for j in range(i + 1, limit)
+                    if _YOURS_END.match(lines[j])), None)
+        if end is None:
+            # The end line is gone. Stop at the first thing we wrote after it.
+            end = next((j for j in range(i + 1, limit)
+                        if _FALLBACK_END.match(lines[j])), limit)
+            body = lines[i + 1:end]
+            while body and not body[-1].strip():
+                body.pop()
+            body.append("")
+        else:
+            body = lines[i + 1:end]
+        regions.setdefault(key, "\n".join(body))
+    return regions
+
+
+def sync_yours(con, page, existing, now):
+    """Bring the database's copy of the reader's text in step with the page.
+
+    Returns {key: (text, when it last changed)}. A space that is missing from
+    the page keeps its stored text, so a deleted page gets it back. A space
+    that is on the page wins, even when it is empty.
+    """
+    stored = {r["key"]: (r["text"], r["changed"]) for r in con.execute(
+        "SELECT key, text, changed FROM yours WHERE page=?", (page,))}
+    if existing is None:
+        return stored
+    for key, text in parse_yours(existing).items():
+        if key in stored and stored[key][0] == text:
+            continue
+        if key in stored and is_written(stored[key][0]):
+            con.execute(
+                "INSERT INTO yours_history(page, key, text, replaced) "
+                "VALUES(?,?,?,?)", (page, key, stored[key][0], now))
+        con.execute(
+            """INSERT INTO yours(page, key, text, changed) VALUES(?,?,?,?)
+               ON CONFLICT(page, key) DO UPDATE SET
+                 text=excluded.text, changed=excluded.changed""",
+            (page, key, text, now))
+        stored[key] = (text, now)
+    return stored
+
+
+def _yours_block(key, yours, prompt):
+    raw = yours[key][0] if key in yours else f"\n{prompt}\n"
+    return [f"%% yours: {key} %%"] + raw.split("\n") + ["%% end %%"]
+
+
+def _highlight_lines(h, is_new):
+    """One highlight as lines inside the chapter's box."""
+    kind = KINDS.get(h["color"])
+    out = [KIND_CALLOUT[kind]] if kind else []
+    text = [_md(l) for l in h["text"].splitlines()] or [""]
+    tail = []
+    if h["page"] is not None:
+        tail.append(f"<small>p.\u00a0{int(h['page'])}</small>")
+    if is_new:
+        tail.append("==new==")
+    if tail:
+        text[-1] = (text[-1] + " " + " ".join(tail)).strip()
+    out += [f"> > {l}".rstrip() for l in text]
+    note = "" if _HEADING_NOTE.match(h["note"]) else h["note"].strip()
+    if note:
+        out.append("> >")
+        out += [f"> > *{_md(l)}*" if l.strip() and "*" not in l
+                else f"> > {_md(l)}".rstrip() for l in note.splitlines()]
+    return out
+
+
+def _pages(highlights):
+    nums = sorted(int(h["page"]) for h in highlights if h["page"] is not None)
+    if not nums:
+        return ""
+    return f"page {nums[0]}" if nums[0] == nums[-1] else \
+        f"pages {nums[0]} to {nums[-1]}"
+
+
+def render_page(book, highlights, yours, today):
+    title = book["title"]
+    authors = [a.strip() for a in re.split(r"[\n;]", book["authors"]) if a.strip()]
     last = max((h["datetime"] for h in highlights if h["datetime"]), default="")
 
-    lines = ["---"]
-    lines.append(f"title: {_yaml_str(title)}")
-    if author_list:
-        lines.append("authors:")
-        lines += [f"  - {_yaml_str(a)}" for a in author_list]
+    chapters = {}  # key -> (name, highlights), in book order
+    for h in highlights:
+        name = h["chapter"].strip() or "Highlights"
+        chapters.setdefault(_chapter_key(name), (name, []))[1].append(h)
+
+    byline = [", ".join(authors)] if authors else []
+    byline.append(_count(len(highlights), "highlight"))
+    if last:
+        byline.append("last read " + _nice_date(last))
+    # Properties first: Obsidian shows them as a block at the top of the page,
+    # and they are what a query over the vault can sort and filter by.
+    lines = ["---", f"title: {_yaml_str(title)}"]
+    if authors:
+        lines += ["authors:"] + [f"  - {_yaml_str(a)}" for a in authors]
     lines.append(f"highlights: {len(highlights)}")
     if last:
         lines.append(f"last_highlight: {_yaml_str(last)}")
-    lines.append("tags: [kobo-highlights]")
-    lines.append("---")
-    lines.append("")
-    lines.append(f"# {title}")
-    if author_list:
-        lines.append("")
-        lines.append("*" + ", ".join(author_list) + "*")
+    lines += ["tags: [kobo-highlights]", "---", "",
+              f"# {title}", "", " · ".join(byline)]
 
-    chapter = object()  # sentinel != any real value
-    for h in sorted(highlights, key=lambda h: (h["ord"], h["datetime"])):
-        if h["chapter"] != chapter:
-            chapter = h["chapter"]
-            lines.append("")
-            lines.append(f"## {chapter or 'Highlights'}")
-        lines.append("")
-        for text_line in h["text"].splitlines() or [""]:
-            lines.append(f"> {text_line}".rstrip())
-        if h["note"]:
-            lines.append(">")
-            note_lines = h["note"].splitlines() or [""]
-            lines.append(f"> **Note:** {note_lines[0]}".rstrip())
-            lines += [f"> {l}".rstrip() for l in note_lines[1:]]
-        meta_bits = []
-        if h["page"] is not None:
-            meta_bits.append(f"p. {int(h['page'])}")
-        if h["datetime"]:
-            meta_bits.append(h["datetime"])
-        if meta_bits:
-            lines.append("")
-            lines.append("— *" + " · ".join(meta_bits) + "*")
+    # Every question and every action in the book, gathered at the top.
+    for kind, callout, heading in (("question", "question", "Open questions"),
+                                   ("act", "success", "To act on")):
+        found = [(name, h) for name, hs in chapters.values() for h in hs
+                 if KINDS.get(h["color"]) == kind]
+        if not found:
+            continue
+        lines += ["", f"> [!{callout}] {heading} · {len(found)}"]
+        for name, h in found:
+            where = name + (f", p.\u00a0{int(h['page'])}" if h["page"] is not None else "")
+            lines.append(f"> - {_one_line(h['text'])} <small>{_md(where)}</small>")
+
+    if len(chapters) > 1:
+        done = sum(1 for k in chapters if k in yours and is_written(yours[k][0]))
+        fold = "-" if len(chapters) > 8 else ""
+        lines += ["", f"> [!abstract]{fold} Chapters · {done} of {len(chapters)} "
+                      "written"]
+        for key, (name, hs) in chapters.items():
+            state = "written" if key in yours and is_written(yours[key][0]) \
+                else "not written yet"
+            lines.append(f"> - {_md(name)} · {_count(len(hs), 'highlight')} · {state}")
+
+    for key, (name, hs) in chapters.items():
+        written = key in yours and is_written(yours[key][0])
+        since = yours[key][1] if written else None
+        new = [h for h in hs if since and h["datetime"] > since]
+        bits = [_count(len(hs), "highlight")]
+        for kind, one in (("question", "question"), ("act", "to act on")):
+            n = sum(1 for h in hs if KINDS.get(h["color"]) == kind)
+            if n:
+                bits.append(f"{n} {one}" if kind == "act" else _count(n, one))
+        if _pages(hs):
+            bits.append(_pages(hs))
+        if new:
+            bits.append(f"{len(new)} new since your summary")
+        elif any(h["datetime"][:10] == today for h in hs):
+            bits.append("new today")
+        lines += ["", f"## {_md(name)}", ""]
+        lines += _yours_block(key, yours, PROMPT_CHAPTER)
+        lines += ["", f"> [!quote]{'+' if new else '-'} " + " · ".join(bits)]
+        for i, h in enumerate(hs):
+            if i:
+                lines.append(">")
+            lines += _highlight_lines(h, h in new)
+
+    lines += ["", "## The book as a whole", ""]
+    lines += _yours_block(BOOK_KEY, yours, PROMPT_BOOK)
+
+    # Text the reader wrote for a chapter that has no highlights any more.
+    orphans = [k for k in yours if k != BOOK_KEY and k not in chapters
+               and is_written(yours[k][0])]
+    if orphans:
+        lines += ["", "## Kept from earlier"]
+        for key in sorted(orphans):
+            lines += ["", f"###### {key}"] + _yours_block(key, yours, "")
     lines.append("")
     return "\n".join(lines)
 
 
-def render_all(con, out_dir):
+def page_highlights(con, copies):
+    """Every highlight of one book, across all the copies it was read in.
+
+    A copy is one row in `books`: the same title read from a different file
+    (the old hand-copied EPUB, then the Library's cleaned one) has a different
+    content hash. Copies are taken oldest first, each in book order, and a
+    passage highlighted in two copies is kept once, the one with a note winning.
+    """
+    seen, out = {}, []
+    for b in copies:
+        for r in con.execute(
+                "SELECT * FROM highlights WHERE book_id=? ORDER BY ord, datetime",
+                (b["id"],)):
+            h = dict(r)
+            if h["text"] in seen:
+                kept = seen[h["text"]]
+                if h["note"] and not kept["note"]:
+                    kept["note"] = h["note"]
+                continue
+            seen[h["text"]] = h
+            out.append(h)
+    return out
+
+
+def _sha(text):
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+def _keep_version(con, name, existing, now):
+    """Keep a copy of a page as found, unless it is the one we last wrote."""
+    row = con.execute("SELECT sha FROM pages WHERE name=?", (name,)).fetchone()
+    sha = _sha(existing)
+    if row and row["sha"] == sha:
+        return
+    con.execute("INSERT OR IGNORE INTO page_history(name, sha, content, seen) "
+                "VALUES(?,?,?,?)", (name, sha, existing, now))
+    con.execute(
+        """DELETE FROM page_history WHERE name=? AND sha NOT IN (
+             SELECT sha FROM page_history WHERE name=?
+             ORDER BY seen DESC, rowid DESC LIMIT ?)""",
+        (name, name, HISTORY_KEPT))
+
+
+def _being_edited(con, name, existing, path, now):
+    """True when the page holds a change we did not make, made moments ago."""
+    row = con.execute("SELECT sha FROM pages WHERE name=?", (name,)).fetchone()
+    if row and row["sha"] == _sha(existing):
+        return False
+    age = now.timestamp() - path.stat().st_mtime
+    return 0 <= age < QUIET_SECONDS
+
+
+def render_all(con, out_dir, now=None):
+    now = now or datetime.now()
+    stamp, today = now.strftime("%Y-%m-%d %H:%M:%S"), now.strftime("%Y-%m-%d")
     books = [dict(r) for r in con.execute(
         "SELECT * FROM books ORDER BY title, id")]
-    # Stable filenames; disambiguate title collisions with a short key hash.
-    names = {}
+    # One page per title and first author, whichever copy was read.
+    pages = {}
     for b in books:
         base = b["title"] + (" - " + b["authors"].splitlines()[0]
                              if b["authors"] else "")
-        names.setdefault(_sanitize_filename(base), []).append(b)
+        pages.setdefault(_sanitize_filename(base), []).append(b)
 
     written = 0
-    for base, group in names.items():
-        for b in group:
-            highlights = [dict(r) for r in con.execute(
-                "SELECT * FROM highlights WHERE book_id=? ORDER BY ord, datetime",
-                (b["id"],))]
-            if not highlights:
+    for name, copies in pages.items():
+        highlights = page_highlights(con, copies)
+        if not highlights:
+            continue
+        path = out_dir / f"{name}.md"
+        try:
+            existing = path.read_text(encoding="utf-8") if path.exists() else None
+        except (OSError, UnicodeError) as e:
+            print(f"ERROR reading {path}, page left alone: {e}", file=sys.stderr)
+            continue
+        with con:
+            if existing is not None:
+                _keep_version(con, name, existing, stamp)
+            yours = sync_yours(con, name, existing, stamp)
+            if existing is not None and _being_edited(con, name, existing, path, now):
                 continue
-            name = base if len(group) == 1 else \
-                f"{base} ({hashlib.md5(b['key'].encode()).hexdigest()[:6]})"
-            path = out_dir / f"{name}.md"
-            content = render_book(b, highlights).encode()
-            if not path.exists() or path.read_bytes() != content:
-                path.write_bytes(content)
-                written += 1
+            content = render_page(copies[0], highlights, yours, today)
+            if content == existing:
+                continue
+            # Obsidian's sync client may have changed the page since we read
+            # it. If so, leave it: the next run starts from the new version.
+            if existing is not None and (not path.exists() or
+                                         path.read_text(encoding="utf-8") != existing):
+                continue
+            tmp = path.with_name(f".{path.name}.tmp")
+            tmp.write_text(content, encoding="utf-8")
+            os.replace(tmp, path)
+            con.execute(
+                """INSERT INTO pages(name, sha) VALUES(?,?)
+                   ON CONFLICT(name) DO UPDATE SET sha=excluded.sha""",
+                (name, _sha(content)))
+            written += 1
     return written
 
 

@@ -4,7 +4,8 @@
 #   Kobo (KOReader + jjmachan/syncthing.koplugin fork)
 #     --(Syncthing "kobo-shelf", receive-only here)--> /srv/media/books/kobo-shelf
 #       --(highlights-ingest: parse .sdr/metadata.*.lua sidecars)--> SQLite
-#         --(render)--> one Markdown note per book in `outputDir`
+#         --(render)--> one Markdown page per book in `outputDir`, inside
+#           the vault copy that Obsidian Sync carries to the phone and Mac
 #
 # Design notes:
 #   * kobo-shelf is receive-only: the server never writes back to the device.
@@ -13,9 +14,9 @@
 #     service needs plain python3, no package set.
 #   * Books removed from the device keep their notes: ingest only ever updates
 #     books whose sidecar is present; markdown files are never deleted.
-#   * `outputDir` is a plain folder for now. Next step: host the Obsidian vault
-#     on this box and point outputDir into it — Obsidian Sync then propagates
-#     the notes to every device. Nothing else changes.
+#   * `outputDir` sits inside `vaultDir`, this box's copy of the Obsidian
+#     vault. The copy holds only the Highlights folder; why is in
+#     docs/adr/0002. Obsidian's own headless client keeps it in sync.
 #
 # Manual setup (once, after deploy):
 #   1. Kobo: install the jjmachan/syncthing.koplugin fork (+ syncthing ARM
@@ -44,7 +45,18 @@ let
   # The older share: the Kobo's whole Books folder, sidecars next to the books.
   # Kept until the hand-copied books on the Kobo are retired.
   shelfDir = "/srv/media/books/kobo-shelf";
-  outputDir = "/srv/media/books/highlights"; # future: <obsidian vault>/Reading/Kobo Highlights
+
+  # --- The Export (docs/adr/0002, CONTEXT.md) --------------------------------
+  # This box's copy of the Obsidian vault. Private to jjmachan (0700): besides
+  # Highlights it receives the loose notes at the top of the vault, which the
+  # client cannot leave out.
+  obsidianDir = "/srv/obsidian";
+  vaultDir = "${obsidianDir}/vault";
+  outputDir = "${vaultDir}/Highlights/Books";
+  # Made by hand once the first sync has been checked. Until it exists the
+  # sync service does not start: a client that syncs both ways must not run
+  # before its list of left-out folders has been set and seen to work.
+  syncReady = "${obsidianDir}/sync-ready";
   # Own state dir: books.nix's .state is root-owned, and sqlite needs to create
   # the db plus journal/WAL files as the service user.
   stateDir = "/srv/media/books/.state/highlights";
@@ -53,7 +65,8 @@ in
 {
   systemd.tmpfiles.rules = [
     "d ${shelfDir}  2775 jjmachan media - -"
-    "d ${outputDir} 2775 jjmachan media - -"
+    "d ${obsidianDir} 0700 jjmachan users - -"
+    "d ${vaultDir}    0700 jjmachan users - -"
     "d ${stateDir}  0775 jjmachan media - -"
     "d ${highlightsDir} 2775 jjmachan media - -"
     "d ${logDir}        2775 jjmachan media - -"
@@ -196,6 +209,32 @@ in
     '';
   };
 
+  # Obsidian Sync for the vault copy, with Obsidian's own headless client
+  # (`ob`). It watches vaultDir and sends each page the ingest writes; it also
+  # brings down whatever changes elsewhere in the folders this box holds.
+  #
+  # Set up by hand, once (the login and the vault's encryption password are
+  # typed by jjmachan and stored under ~/.config/obsidian-headless):
+  #   ob login
+  #   ob sync-setup --vault <name> --path ${vaultDir} --device-name nixbox
+  #   ob sync-config --path ${vaultDir} --excluded-folders <every other top folder>
+  #   touch ${syncReady}
+  environment.systemPackages = [ pkgs.obsidian-headless ];
+
+  systemd.services.obsidian-sync = {
+    description = "Obsidian Sync for the vault copy that holds Highlights";
+    wantedBy = [ "multi-user.target" ];
+    wants = [ "network-online.target" ];
+    after = [ "network-online.target" ];
+    unitConfig.ConditionPathExists = syncReady;
+    serviceConfig = {
+      User = "jjmachan";
+      ExecStart = "${pkgs.obsidian-headless}/bin/ob sync --path ${vaultDir} --continuous";
+      Restart = "on-failure";
+      RestartSec = "30s";
+    };
+  };
+
   # The Kobo can't join the tailnet, so unlike the phone (which syncs over
   # tailscale0, see books.nix) it needs Syncthing reachable on the LAN. The box
   # sits behind home NAT with only the Cloudflare tunnel exposed publicly, so
@@ -204,13 +243,14 @@ in
   networking.firewall.allowedTCPPorts = [ 22000 ];
   networking.firewall.allowedUDPPorts = [ 22000 21027 ];
 
-  # The device only syncs while KOReader is awake on WiFi, so ingest latency is
-  # dominated by the device anyway — a relaxed timer is plenty.
+  # A Sleep sync lands whenever the Kobo is put to sleep, and the reader opens
+  # Obsidian soon after. A run that finds nothing new costs a directory scan,
+  # so run often.
   systemd.timers.highlights-ingest = {
     wantedBy = [ "timers.target" ];
     timerConfig = {
-      OnBootSec = "5m";
-      OnUnitActiveSec = "15m";
+      OnBootSec = "2m";
+      OnUnitActiveSec = "2m";
       Unit = "highlights-ingest.service";
     };
   };

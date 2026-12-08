@@ -6,13 +6,25 @@ The machines jjmachan runs and what they do for him. This glossary fixes the wor
 
 ### Reading
 
+**Source**:
+What highlights come from: a book, an article or a tweet account.
+_Avoid_: Document, item
+
 **Highlight**:
-A passage marked in a book while reading.
+A passage marked in a source while reading.
 _Avoid_: Note (for a bare highlight), annotation
 
 **Note**:
 Text the reader typed and attached to a highlight.
 _Avoid_: Comment, annotation
+
+**Special note**:
+A note that starts with a dot-word and is acted on instead of shown, such as one that tags its highlight or joins it to another.
+_Avoid_: Action tag, inline tag, command
+
+**Page**:
+The one Markdown file in the Obsidian vault that holds every highlight from one source.
+_Avoid_: Note (for the file), document, export file
 
 **Archive**:
 The folder on the nixbox that holds every book file as it was downloaded; the phone adds to it.
@@ -31,5 +43,5 @@ A sync between the Kobo and the nixbox that runs when the Kobo is put to sleep, 
 _Avoid_: Suspend sync, auto sync, background sync
 
 **Export**:
-The Markdown files on the nixbox, one per book, holding that book's highlights and notes.
-_Avoid_: Notes folder, highlights dump
+Writing pages into the Obsidian vault from the highlights the nixbox holds.
+_Avoid_: Sync (for this step), highlights dump
