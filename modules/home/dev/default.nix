@@ -14,9 +14,6 @@ in {
     '';
   };
 
-  # programs.worktrunk below comes from worktrunk's own home-manager module.
-  imports = [ inputs.worktrunk.homeModules.default ];
-
   config = {
     home.packages = import ./packages.nix pkgs herdr;
 
@@ -135,8 +132,12 @@ in {
     };
 
     # Worktrunk — git worktree management for parallel AI agents
+    # home-manager ships this module since 26.11, so worktrunk's own module is
+    # no longer imported (two modules can't declare the same option). The
+    # binary still comes from worktrunk's flake, like dev-tools, not nixpkgs.
     programs.worktrunk = {
       enable = true;
+      package = inputs.worktrunk.packages.${pkgs.stdenv.hostPlatform.system}.default;
       enableZshIntegration = true;
     };
 
