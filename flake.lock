@@ -426,6 +426,26 @@
         "type": "github"
       }
     },
+    "reading": {
+      "inputs": {
+        "nixpkgs": [
+          "nixpkgs"
+        ]
+      },
+      "locked": {
+        "lastModified": 1796703839,
+        "narHash": "sha256-jVxFfjGF0ScK3WTSr8j//M3py258ny1450VSR6t59mY=",
+        "owner": "jjmachan",
+        "repo": "reading",
+        "rev": "54707c4cac7ea59ab999589a87561813fb3f26ad",
+        "type": "github"
+      },
+      "original": {
+        "owner": "jjmachan",
+        "repo": "reading",
+        "type": "github"
+      }
+    },
     "rex": {
       "inputs": {
         "nixpkgs": [
@@ -452,6 +472,7 @@
         "home-manager": "home-manager_3",
         "microvm": "microvm",
         "nixpkgs": "nixpkgs_4",
+        "reading": "reading",
         "rex": "rex",
         "worktrunk": "worktrunk"
       }

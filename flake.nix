@@ -38,9 +38,17 @@
       url = "https://pkgs.superlogical.com/rex/nix/preview.tar.gz";
       inputs.nixpkgs.follows = "nixpkgs";
     };
+    # The reading system (Kobo → nixbox → Obsidian). Its NixOS module sets up
+    # the nixbox side; hosts/nixbox/media/reading.nix switches it on. The
+    # module uses this flake's pkgs, so its own nixpkgs only serves its dev
+    # shell and tests: follow ours to keep one copy in flake.lock.
+    reading = {
+      url = "github:jjmachan/reading";
+      inputs.nixpkgs.follows = "nixpkgs";
+    };
   };
 
-  outputs = inputs@{ self, nixpkgs, claude-code, home-manager, worktrunk, herdr, microvm, hermes-agent, hermes-agent-next, rex }:
+  outputs = inputs@{ self, nixpkgs, claude-code, home-manager, worktrunk, herdr, microvm, hermes-agent, hermes-agent-next, rex, reading }:
   let
     # Overlay to use claude-code from sadjow/claude-code-nix (new releases land
     # when we update the claude-code input; see docs/updating.md)
