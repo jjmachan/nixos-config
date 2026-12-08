@@ -63,7 +63,7 @@ pkgs: herdr: with pkgs; [
   # misc
   cowsay         # configurable talking cow
 ]
-++ lib.optionals stdenv.isLinux [
+++ lib.optionals stdenv.hostPlatform.isLinux [
   netcat-openbsd # nc -U for herdr-jump + the worktrunk plugin (macOS's /usr/bin/nc already has it)
   wl-clipboard   # Wayland clipboard (neovim yank to system clipboard; macOS has pbcopy)
 ]
