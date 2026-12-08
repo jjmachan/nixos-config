@@ -475,8 +475,9 @@ def render_all(con, out_dir):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    ap.add_argument("--shelf", required=True, type=Path,
-                    help="synced Kobo shelf (contains books + .sdr sidecars)")
+    ap.add_argument("--shelf", required=True, type=Path, action="append",
+                    help="folder holding .sdr sidecars, in any layout; "
+                         "repeat for several folders")
     ap.add_argument("--db", required=True, type=Path,
                     help="SQLite database path")
     ap.add_argument("--out", required=True, type=Path,
@@ -489,12 +490,15 @@ def main():
     con.execute("PRAGMA foreign_keys=ON")
     con.executescript(SCHEMA)
 
-    sidecars = sorted(args.shelf.rglob("*.sdr/metadata.*.lua"))
+    # Folders are read in the order given. A book is keyed by its content hash,
+    # so when two folders both hold a changed sidecar for it, the later wins.
+    sidecars = [(p, shelf) for shelf in args.shelf if shelf.is_dir()
+                for p in sorted(shelf.rglob("*.sdr/metadata.*.lua"))]
     parsed = errors = 0
-    for lua_path in sidecars:
+    for lua_path, shelf in sidecars:
         try:
             with con:
-                if ingest_sidecar(con, lua_path, args.shelf):
+                if ingest_sidecar(con, lua_path, shelf):
                     parsed += 1
         except (LuaParseError, OSError, UnicodeError) as e:
             errors += 1
