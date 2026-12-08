@@ -14,10 +14,10 @@ let
 in {
   # Ghostty — nixpkgs' ghostty is Linux-only; on macOS the app comes from the
   # Homebrew cask and home-manager manages only its config.
-  home.packages = lib.optionals pkgs.stdenv.isLinux [ pkgs.ghostty ];
+  home.packages = lib.optionals pkgs.stdenv.hostPlatform.isLinux [ pkgs.ghostty ];
   xdg.configFile = {
     "ghostty/config".source = ../../../dotfiles/ghostty/config;
-  } // lib.optionalAttrs (pkgs.stdenv.isDarwin && config.dev.repoPath != null) ({
+  } // lib.optionalAttrs (pkgs.stdenv.hostPlatform.isDarwin && config.dev.repoPath != null) ({
     # Rex (superlogical.com/rex) installs and updates itself; only init.lua is
     # ours. It links to the checkout, so an edit is live after Reload Config in
     # Rex, no switch needed, and shows up in `git diff`.

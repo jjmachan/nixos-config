@@ -80,8 +80,8 @@ To move the repo later, just update the symlink — no rebuild needed.
 
 ## Flake Inputs
 
-- **nixpkgs** — NixOS 26.05 (stable)
-- **home-manager** — 26.05, a NixOS module on the nixbox, standalone elsewhere
+- **nixpkgs** — NixOS 26.11 (stable)
+- **home-manager** — 26.11, a NixOS module on the nixbox, standalone elsewhere
 - **claude-code-nix** — Claude Code package, published hourly upstream; updated here by hand with `nix flake update claude-code`
 - **suika** — Local MicroVM module
 - **worktrunk** — Git worktree management for parallel AI agents
