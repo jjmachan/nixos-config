@@ -2,18 +2,18 @@
   description = "A very basic flake";
 
   inputs = {
-    nixpkgs.url = "github:nixos/nixpkgs?ref=nixos-26.05";
+    nixpkgs.url = "github:nixos/nixpkgs?ref=nixos-26.11";
     claude-code.url = "github:sadjow/claude-code-nix";
     home-manager = {
-      url = "github:nix-community/home-manager/release-26.05";
+      url = "github:nix-community/home-manager/release-26.11";
       inputs.nixpkgs.follows = "nixpkgs";
     };
     worktrunk = {
       url = "github:max-sixty/worktrunk";
     };
     # herdr — terminal workspace manager for AI coding agents (not in nixpkgs).
-    # Follows ours: 26.05 ships the zig 0.16 its build needs (rust comes from
-    # its own rust-overlay pin).
+    # Follows ours: nixpkgs has shipped the zig 0.16 its build needs since
+    # 26.05 (rust comes from its own rust-overlay pin).
     herdr = {
       url = "github:herdrdev/herdr";
       inputs.nixpkgs.follows = "nixpkgs";
