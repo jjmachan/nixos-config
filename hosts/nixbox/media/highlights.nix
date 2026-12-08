@@ -25,6 +25,17 @@
 { config, pkgs, lib, ... }:
 
 let
+  # --- Sleep sync (docs/adr/0001, CONTEXT.md) -------------------------------
+  # Books go down:    Library --(send-only here)--> the Shelf on the Kobo
+  # Highlights go up: Kobo --(receive-only here)--> highlightsDir --> ingest
+  # The Kobo can never change the Library, and this box never writes
+  # highlights back to the Kobo.
+  libraryDir = "/srv/media/books/calibre-library"; # created by books.nix
+  highlightsDir = "/srv/media/books/kobo-highlights"; # KOReader's hashdocsettings
+  logDir = "/srv/media/books/kobo-log"; # one line per sync, written on the Kobo
+
+  # The older share: the Kobo's whole Books folder, sidecars next to the books.
+  # Kept until the hand-copied books on the Kobo are retired.
   shelfDir = "/srv/media/books/kobo-shelf";
   outputDir = "/srv/media/books/highlights"; # future: <obsidian vault>/Reading/Kobo Highlights
   # Own state dir: books.nix's .state is root-owned, and sqlite needs to create
@@ -37,6 +48,14 @@ in
     "d ${shelfDir}  2775 jjmachan media - -"
     "d ${outputDir} 2775 jjmachan media - -"
     "d ${stateDir}  0775 jjmachan media - -"
+    "d ${highlightsDir} 2775 jjmachan media - -"
+    "d ${logDir}        2775 jjmachan media - -"
+    # What NOT to send from the Library: Calibre's database and the per-book
+    # cover and metadata files. Only the books themselves reach the Kobo.
+    # ("f+" rewrites the file on every boot/switch; "\n" becomes a newline;
+    # "(?d)" lets Syncthing delete such a file if it is all that keeps a
+    # folder alive on the other side.)
+    "f+ ${libraryDir}/.stignore 0664 jjmachan media - (?d)cover.jpg\\n(?d)metadata.opf\\n/metadata.db*\\n/metadata_db_prefs_backup.json\\n/.calnotes\\n"
   ];
 
   # Server side of the device sync. The kobo device and its share MUST be
@@ -55,6 +74,27 @@ in
     devices = [ "kobo" ];
   };
 
+  # Sleep sync folders. The folder IDs (the attribute names) must match the
+  # ones the Kobo's plugin uses, in sleepsync_config.lua.
+  services.syncthing.settings.folders."kobo-library" = {
+    path = libraryDir;
+    label = "Kobo Library";
+    type = "sendonly"; # Syncthing never changes a file in the Library
+    devices = [ "kobo" ];
+  };
+  services.syncthing.settings.folders."kobo-highlights" = {
+    path = highlightsDir;
+    label = "Kobo Highlights";
+    type = "receiveonly";
+    devices = [ "kobo" ];
+  };
+  services.syncthing.settings.folders."kobo-log" = {
+    path = logDir;
+    label = "Kobo Sync Log";
+    type = "receiveonly";
+    devices = [ "kobo" ];
+  };
+
   systemd.services.highlights-ingest = {
     description = "Parse KOReader .sdr sidecars into SQLite + Markdown notes";
     serviceConfig = {
@@ -66,6 +106,7 @@ in
     script = ''
       ${pkgs.python3}/bin/python3 ${./highlights-ingest.py} \
         --shelf ${shelfDir} \
+        --shelf ${highlightsDir} \
         --db ${dbPath} \
         --out ${lib.escapeShellArg outputDir}
     '';
