@@ -14,6 +14,7 @@
   home.stateVersion = "26.05";
 
   dev.repoPath = "${config.home.homeDirectory}/workspace/personal/nixos-config";
+  dev.homeRepoPath = "${config.home.homeDirectory}/workspace/personal";
 
   # Flakes on for this user (/etc/nix/nix.conf leaves them off). nix.package is
   # only used to check the generated ~/.config/nix/nix.conf; it isn't installed,

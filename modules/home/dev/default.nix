@@ -14,6 +14,16 @@ in {
     '';
   };
 
+  options.dev.homeRepoPath = lib.mkOption {
+    type = lib.types.nullOr lib.types.str;
+    default = null;
+    example = "/Users/jjmachan/workspace/personal";
+    description = ''
+      Checkout of the personal Home Repo on the machine, if any. Its skills/
+      folders are linked live into ~/.claude/skills; skipped when null.
+    '';
+  };
+
   config = {
     home.packages = import ./packages.nix pkgs herdr;
 
@@ -70,6 +80,13 @@ in {
     # (docs/alfred.md). Only this skill; the rest of ~/.claude/skills is
     # managed elsewhere.
     home.file.".claude/skills/alfred".source = ../../../dotfiles/claude/skills/alfred;
+
+    # Skills kept in the Home Repo (~/workspace/personal/skills). Linked to the
+    # checkout, not copied into the store, so edits there apply without a
+    # rebuild. Add one line per skill.
+    home.file.".claude/skills/decision-board" = lib.mkIf (cfg.homeRepoPath != null) {
+      source = config.lib.file.mkOutOfStoreSymlink "${cfg.homeRepoPath}/skills/decision-board";
+    };
 
     # Zsh
     programs.zsh = {
