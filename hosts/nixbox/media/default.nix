@@ -18,7 +18,7 @@
     ./arr.nix
     ./download.nix
     ./seerr.nix
-    ./books.nix
+    ./syncthing.nix
     ./reading.nix
     ./tunnel.nix
   ];
